@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Squid Game Challenge (Hard)</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Courier+Prime:wght@700&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier Prime', monospace;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* UI Overlay */
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+            z-index: 10;
+        }
+
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 2px 2px 0 #000;
+        }
+
+        .danger-bar {
+            color: #ff0050;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        #statusText {
+            position: absolute;
+            top: 18%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 36px;
+            text-align: center;
+            color: #fff;
+            text-shadow: 0 0 10px #000;
+            width: 100%;
+            white-space: nowrap;
+        }
+
+        /* Schermate */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(10, 10, 10, 0.96);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            pointer-events: auto;
+            transition: opacity 0.2s;
+        }
+
+        h1 {
+            color: #ff0050;
+            font-size: 42px;
+            margin: 0 0 20px 0;
+            text-transform: uppercase;
+            text-align: center;
+            line-height: 1;
+        }
+
+        p {
+            color: #ccc;
+            font-size: 16px;
+            text-align: center;
+            max-width: 320px;
+            margin-bottom: 30px;
+            line-height: 1.5;
+        }
+
+        .warning {
+            color: #ffcc00;
+            font-size: 14px;
+            margin-top: -20px;
+            margin-bottom: 30px;
+        }
+
+        button {
+            background: #249f9c;
+            color: white;
+            border: none;
+            padding: 18px 45px;
+            font-size: 22px;
+            font-family: inherit;
+            font-weight: bold;
+            border-radius: 4px;
+            cursor: pointer;
+            box-shadow: 0 5px 0 #125553;
+            touch-action: manipulation;
+        }
+
+        button:active {
+            transform: translateY(5px);
+            box-shadow: none;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        #blood {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, transparent 30%, #8a0000 90%);
+            opacity: 0;
+            pointer-events: none;
+            z-index: 50;
+            transition: opacity 0.1s;
+        }
+
+        /* Effetto vignettatura per rendere l'atmosfera più cupa */
+        .vignette {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            box-shadow: inset 0 0 150px rgba(0,0,0,0.7);
+            pointer-events: none;
+            z-index: 5;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+    <div class="vignette"></div>
+
+    <div id="ui">
+        <div class="top-bar">
+            <span>PLAYER 456</span>
+            <span id="timer">50.0</span>
+        </div>
+        <div id="statusText"></div>
+    </div>
+
+    <div id="blood"></div>
+
+    <!-- Menu Iniziale -->
+    <div id="startScreen" class="screen">
+        <div style="font-size:40px; color:white; margin-bottom:20px; letter-spacing: 10px;">○ △ □</div>
+        <h1>MODALITÀ<br>DIFFICILE</h1>
+        <p>Attenzione all'inerzia: il personaggio <b>scivola</b> quando ti fermi.</p>
+        <p class="warning">Rilascia il dito PRIMA che diventi rosso.</p>
+        <button onclick="startGame()">ACCETTO</button>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="endScreen" class="screen hidden">
+        <h1 id="endTitle">ELIMINATO</h1>
+        <p id="endReason">Movimento rilevato.</p>
+        <button onclick="resetGame()">RITENTA</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const endScreen = document.getElementById('endScreen');
+        const endTitle = document.getElementById('endTitle');
+        const endReason = document.getElementById('endReason');
+        const timerEl = document.getElementById('timer');
+        const statusEl = document.getElementById('statusText');
+        const bloodEl = document.getElementById('blood');
+
+        let isPlaying = false;
+        let isGameOver = false;
+        let lastTime = 0;
+        let timeLeft = 50; // Tempo ridotto
+        let animationFrameId;
+
+        // Configurazione difficoltà
+        const FRICTION = 0.3; // Quanto scivola (più basso = scivola di più)
+        const ACCELERATION = 0.8;
+        const MAX_SPEED = 15;
+        const GRACE_PERIOD = 80; // Millisecondi di tolleranza dopo il rosso (molto bassi)
+
+        const DOLL = {
+            state: 'GREEN', 
+            timer: 0,
+            interval: 3000,
+            rotation: 0 
+        };
+
+        const PLAYER = {
+            progress: 0,
+            speed: 0,
+            isPressing: false,
+            x: 0,
+            bob: 0
+        };
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Input
+        function handleInputStart(e) {
+            if (!isPlaying || isGameOver) return;
+            if (e.target.tagName === 'BUTTON') return;
+            e.preventDefault(); 
+            PLAYER.isPressing = true;
+        }
+
+        function handleInputEnd(e) {
+            PLAYER.isPressing = false;
+        }
+
+        window.addEventListener('mousedown', handleInputStart);
+        window.addEventListener('touchstart', handleInputStart, { passive: false });
+        window.addEventListener('mouseup', handleInputEnd);
+        window.addEventListener('touchend', handleInputEnd);
+        window.addEventListener('keydown', (e) => { if(e.code === 'Space') PLAYER.isPressing = true; });
+        window.addEventListener('keyup', (e) => { if(e.code === 'Space') PLAYER.isPressing = false; });
+
+
+        function startGame() {
+            startScreen.classList.add('hidden');
+            resetGameVariables();
+            loop(performance.now());
+        }
+
+        function resetGame() {
+            endScreen.classList.add('hidden');
+            resetGameVariables();
+            loop(performance.now());
+        }
+
+        function resetGameVariables() {
+            isPlaying = true;
+            isGameOver = false;
+            timeLeft = 50;
+            
+            PLAYER.progress = 0;
+            PLAYER.speed = 0;
+            PLAYER.isPressing = false;
+            PLAYER.x = 0;
+
+            bloodEl.style.opacity = 0;
+            statusEl.textContent = "";
+            timerEl.textContent = "50.0";
+            timerEl.classList.remove('danger-bar');
+            
+            setDollState('GREEN');
+            lastTime = performance.now();
+        }
+
+        function setDollState(state) {
+            DOLL.state = state;
+            DOLL.timer = 0;
+            
+            if (state === 'GREEN') {
+                statusEl.textContent = "CORRI";
+                statusEl.style.color = "#00ff00";
+                // Intervallo imprevedibile: da 1s a 3.5s
+                DOLL.interval = 1000 + Math.random() * 2500;
+                playSound(600, 'triangle', 0.1);
+            } else if (state === 'TURNING') {
+                statusEl.textContent = "ATTENTO!";
+                statusEl.style.color = "yellow";
+                // Giro testa rapido
+                DOLL.interval = 500; 
+            } else if (state === 'RED') {
+                statusEl.textContent = "FERMO";
+                statusEl.style.color = "red";
+                // Rimane girata a lungo per mettere ansia (2-4s)
+                DOLL.interval = 2000 + Math.random() * 2000;
+                playSound(150, 'sawtooth', 0.4);
+            }
+        }
+
+        function gameOver(win, reason) {
+            isGameOver = true;
+            isPlaying = false;
+            cancelAnimationFrame(animationFrameId);
+            
+            if (!win) {
+                bloodEl.style.opacity = 0.8;
+                endTitle.textContent = "ELIMINATO";
+                endTitle.style.color = "red";
+                endReason.innerHTML = reason + "<br><span style='font-size:0.8em; color:#888'>(Ricorda l'inerzia!)</span>";
+                playSound(80, 'sawtooth', 0.8);
+            } else {
+                endTitle.textContent = "SOPRAVVISSUTO";
+                endTitle.style.color = "#249f9c";
+                endReason.textContent = "Hai vinto 45.6 Miliardi!";
+                playSound(600, 'sine', 0.6);
+            }
+            
+            setTimeout(() => {
+                endScreen.classList.remove('hidden');
+            }, 1500);
+        }
+
+        function loop(time) {
+            if (!isPlaying) return;
+            const dt = Math.min(time - lastTime, 50); // Cap dt per evitare salti
+            lastTime = time;
+
+            update(dt);
+            draw();
+
+            animationFrameId = requestAnimationFrame(loop);
+        }
+
+        function update(dt) {
+            // Timer
+            timeLeft -= dt / 1000;
+            timerEl.textContent = Math.max(0, timeLeft).toFixed(1);
+            if (timeLeft < 10) timerEl.classList.add('danger-bar');
+            
+            if (timeLeft <= 0) {
+                gameOver(false, "Tempo Scaduto");
+                return;
+            }
+
+            // Doll Logic
+            DOLL.timer += dt;
+            
+            if (DOLL.state === 'GREEN') {
+                DOLL.rotation = Math.max(0, DOLL.rotation - 0.1); // Torna di schiena
+                if (DOLL.timer > DOLL.interval) setDollState('TURNING');
+            } else if (DOLL.state === 'TURNING') {
+                DOLL.rotation += 0.08; // Gira veloce
+                if (DOLL.rotation >= 1) {
+                    DOLL.rotation = 1;
+                    setDollState('RED');
+                }
+            } else if (DOLL.state === 'RED') {
+                if (DOLL.timer > DOLL.interval) setDollState('GREEN');
+                
+                // MOVEMENT CHECK - DIFFICOLTÀ AUMENTATA
+                // Tolleranza minima (GRACE_PERIOD)
+                if (DOLL.timer > GRACE_PERIOD) { 
+                    // Se la velocità è superiore a 0.5 (anche se non stai premendo!), muori.
+                    if (PLAYER.speed > 0.5) {
+                        gameOver(false, "Movimento rilevato!");
+                        return;
+                    }
+                }
+            }
+
+            // Physics (Inerzia e Scivolamento)
+            if (PLAYER.isPressing) {
+                // Accelera
+                PLAYER.speed = Math.min(PLAYER.speed + ACCELERATION, MAX_SPEED);
+            } else {
+                // Decelera lentamente (Inerzia/Scivolamento)
+                PLAYER.speed = Math.max(PLAYER.speed - FRICTION, 0);
+            }
+
+            if (PLAYER.speed > 0) {
+                // Avanzamento
+                // Calibriamo la distanza: deve essere difficile arrivare in fondo in 50s
+                // Se vai sempre a MaxSpeed ci metti circa 35s. Se ti fermi spesso rischi.
+                const moveAmount = (PLAYER.speed * dt) / 380; 
+                PLAYER.progress += moveAmount;
+                
+                // Oscillazione fotocamera/giocatore
+                PLAYER.bob += dt * 0.015;
+                PLAYER.x = Math.sin(PLAYER.bob) * 4;
+            }
+
+            if (PLAYER.progress >= 100) {
+                gameOver(true, "Vittoria!");
+                return;
+            }
+        }
+
+        // Audio
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = new AudioContext();
+
+        function playSound(freq, type, duration) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            // Effetto sirena per il rosso
+            if (type === 'sawtooth') {
+                 osc.frequency.exponentialRampToValueAtTime(freq/2, audioCtx.currentTime + duration);
+            }
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function draw() {
+            // Sfondo terra battuta
+            ctx.fillStyle = '#cfaa7e'; 
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const W = canvas.width;
+            const H = canvas.height;
+            const finishLineY = H * 0.22;
+
+            // Cielo tetro
+            ctx.fillStyle = '#6a8caf';
+            ctx.fillRect(0, 0, W, finishLineY - 30);
+            
+            // Muro cemento
+            ctx.fillStyle = '#7a7a7a';
+            ctx.fillRect(0, finishLineY - 30, W, 30);
+            
+            // Linea Traguardo
+            ctx.strokeStyle = '#ff0050';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(0, finishLineY);
+            ctx.lineTo(W, finishLineY);
+            ctx.stroke();
+
+            // Elementi decorativi (alberi spogli)
+            ctx.strokeStyle = '#3e2723';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(W*0.1, finishLineY - 30); ctx.lineTo(W*0.1, finishLineY - 80);
+            ctx.moveTo(W*0.1, finishLineY - 60); ctx.lineTo(W*0.12, finishLineY - 75);
+            ctx.stroke();
+
+            // --- BAMBOLA (Giant Doll) ---
+            const dollX = W / 2;
+            const dollY = finishLineY - 45;
+            
+            ctx.save();
+            ctx.translate(dollX, dollY);
+            
+            // Vestito
+            ctx.fillStyle = '#ffb300';
+            ctx.beginPath();
+            ctx.moveTo(0, -15);
+            ctx.lineTo(-28, 55);
+            ctx.lineTo(28, 55);
+            ctx.fill();
+
+            // Testa
+            ctx.fillStyle = '#f5e0c9';
+            ctx.beginPath();
+            ctx.arc(0, -25, 22, 0, Math.PI*2);
+            ctx.fill();
+            
+            // Stati Testa
+            if (DOLL.rotation < 0.5) {
+                // Schiena
+                ctx.fillStyle = '#0a0a0a';
+                ctx.beginPath();
+                ctx.arc(0, -25, 23, 0, Math.PI*2);
+                ctx.fill();
+            } else {
+                // Fronte
+                ctx.fillStyle = '#0a0a0a';
+                // Occhi grandi spaventosi
+                ctx.beginPath(); ctx.arc(-9, -28, 5, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(9, -28, 5, 0, Math.PI*2); ctx.fill();
+                
+                if (DOLL.state === 'RED') {
+                    // Laser Eyes
+                    ctx.fillStyle = '#ff0000';
+                    ctx.shadowBlur = 25;
+                    ctx.shadowColor = '#ff0000';
+                    ctx.beginPath(); ctx.arc(-9, -28, 4, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(9, -28, 4, 0, Math.PI*2); ctx.fill();
+                    ctx.shadowBlur = 0;
+                    
+                    // Cono di luce rossa (Scan)
+                    ctx.fillStyle = 'rgba(255, 0, 0, 0.15)';
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(-W, H);
+                    ctx.lineTo(W, H);
+                    ctx.fill();
+                }
+            }
+            ctx.restore();
+
+            // --- GIOCATORE ---
+            const startY = H - 90;
+            const endY = finishLineY + 20;
+            const currentY = startY - (PLAYER.progress / 100) * (startY - endY);
+            
+            // Scala e Posizione
+            const scale = 1.2 - (PLAYER.progress / 180);
+
+            ctx.save();
+            ctx.translate(W / 2 + PLAYER.x, currentY);
+            ctx.scale(scale, scale);
+
+            // Ombra
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
+            ctx.beginPath();
+            ctx.ellipse(0, 15, 25, 8, 0, 0, Math.PI*2);
+            ctx.fill();
+
+            // Scia di movimento (se veloce)
+            if (PLAYER.speed > 10) {
+                 ctx.globalAlpha = 0.2;
+                 ctx.fillStyle = '#006c60';
+                 ctx.beginPath(); ctx.arc(0, -55, 18, 0, Math.PI*2); ctx.fill();
+                 ctx.fillRect(-15, -45, 30, 50);
+                 ctx.globalAlpha = 1.0;
+            }
+
+            // Tuta
+            ctx.fillStyle = '#006c60'; 
+            ctx.fillRect(-16, -50, 32, 55);
+            
+            // Testa
+            ctx.beginPath();
+            ctx.arc(0, -60, 20, 0, Math.PI*2);
+            ctx.fill();
+
+            // Numero 456
+            ctx.fillStyle = 'white';
+            ctx.font = '14px Courier Prime';
+            ctx.textAlign = 'center';
+            ctx.fillText('456', 0, -35);
+
+            // Animazione Corsa
+            ctx.fillStyle = '#004d40';
+            const swing = Math.sin(PLAYER.bob * 0.8) * (PLAYER.speed * 1.5);
+            
+            // Gambe
+            ctx.beginPath(); 
+            ctx.moveTo(-10, 5); ctx.lineTo(-12, 30 + swing); ctx.lineTo(-5, 30+swing); ctx.lineTo(-5, 5); 
+            ctx.fill();
+            ctx.beginPath(); 
+            ctx.moveTo(10, 5); ctx.lineTo(12, 30 - swing); ctx.lineTo(5, 30-swing); ctx.lineTo(5, 5); 
+            ctx.fill();
+
+            // Fumo dai piedi se stai frenando
+            if (!PLAYER.isPressing && PLAYER.speed > 1) {
+                ctx.fillStyle = 'rgba(200, 200, 200, 0.4)';
+                ctx.beginPath();
+                ctx.arc(-15, 30, Math.random()*8, 0, Math.PI*2);
+                ctx.arc(15, 30, Math.random()*8, 0, Math.PI*2);
+                ctx.fill();
+            }
+
+            ctx.restore();
+
+            // UI Speed Lines se vai veloce
+            if (PLAYER.speed > 12 && DOLL.state === 'GREEN') {
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.lineWidth = 2;
+                for(let i=0; i<5; i++) {
+                    const lx = Math.random() * W;
+                    const ly = Math.random() * H;
+                    ctx.beginPath();
+                    ctx.moveTo(lx, ly);
+                    ctx.lineTo(lx, ly + 50);
+                    ctx.stroke();
+                }
+            }
+        }
+    </script>
+</body>
+
+</html>
+
